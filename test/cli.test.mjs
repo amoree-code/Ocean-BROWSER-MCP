@@ -275,8 +275,7 @@ test('the cursor overlay goes only on tabs a tool acts on, installed once per pa
   try {
     await installCursor(file, () => 'claude-code');
     const page = {
-      evaluateOnNewDocument: async (fn, label) => calls.push(['new', label]),
-      evaluate: async (fn, label) => calls.push(['now', label]),
+      evaluate: async (fn, options) => calls.push(options?.label),
       screenshot: async () => 'image',
     };
     const mcpPage = Object.create(McpPage.prototype, { pptrPage: { get: () => page } });
@@ -284,7 +283,7 @@ test('the cursor overlay goes only on tabs a tool acts on, installed once per pa
     assert.deepEqual(calls, []);
     await mcpPage.init({ emulateFocus: true });
     await mcpPage.init({ emulateFocus: true });
-    assert.deepEqual(calls, [['now', 'Ocean · claude-code'], ['new', 'Ocean · claude-code'], ['now', 'Ocean · claude-code']]);
+    assert.deepEqual(calls, ['Ocean · claude-code', 'Ocean · claude-code']);
     calls.length = 0;
     assert.equal(await page.screenshot(), 'image'); // hidden for the capture, shown after
     assert.equal(calls.length, 2);
@@ -315,11 +314,12 @@ test('shared mode sends only tools/call lines to the daemon, across split chunks
   const note = '{"jsonrpc":"2.0","method":"notifications/initialized"}';
   const all = `${init}\n${call}\n${note}\n`;
   const first = split(all.slice(0, 70));
-  assert.deepEqual(first, { calls: [], rest: `${init}\n` });
+  assert.deepEqual(first, { calls: [], rest: `${init}\n`, all: `${init}\n` });
   const second = split(all.slice(70));
   assert.deepEqual(second.calls.map((each) => each.message.id), [2]);
   assert.equal(second.calls[0].line, call);
   assert.equal(second.rest, `${note}\n`);
+  assert.equal(second.all, `${call}\n${note}\n`);
 });
 
 test('the daemon stops itself after the idle time, never during a call', async () => {
@@ -359,7 +359,7 @@ const splitInsideChar = (line) => {
 test('a multi-byte character split across stdin chunks reaches the daemon whole', () => {
   const split = createCallSplitter();
   const [a, b] = splitInsideChar(ARABIC);
-  assert.deepEqual(split(a), { calls: [], rest: '' });
+  assert.deepEqual(split(a), { calls: [], rest: '', all: '' });
   assert.equal(split(b).calls[0].message.params.arguments.value, 'مرحبا بغداد');
   const filter = createResponseFilter(QUIET);
   filter.observeInput(a);

@@ -5,7 +5,10 @@
 // two upstream entry points and rewrites replies on the way out:
 // - lib/config.mjs: privacy, security and token defaults, tool profiles, URL blocklist.
 // - lib/filter.mjs: tab-list trim, snapshot diff, screenshot previews, usage log.
-// - lib/cursor.mjs: visible pointer and "Ocean is driving" frame on the tab the agent uses.
+// - lib/schema.mjs, lib/image.mjs: a shorter tool list; smaller inline screenshots.
+// - lib/actions.mjs: a failed or covered click says why; a stale uid names the new one.
+// - lib/args.mjs: argument shapes agents get wrong with one possible meaning.
+// - lib/cursor.mjs: Ocean's own pointer, and a border on the tabs the agent uses.
 // - lib/shared.mjs: one browser connection shared by every session (one "Allow" prompt), via
 //   upstream's daemon; `ocean-browser-mcp status|stop` shows or stops it.
 // - Navigation waits 30 s by default instead of 10 s; a call's own `timeout` still wins.
@@ -14,6 +17,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { installActions } from '../lib/actions.mjs';
 import { isOff, stateDir, UPSTREAM, upstreamArgv } from '../lib/config.mjs';
 import { installCursor } from '../lib/cursor.mjs';
 import { createResponseFilter } from '../lib/filter.mjs';
@@ -29,18 +33,26 @@ import {
 } from '../lib/shared.mjs';
 
 export { blockedPatterns, FLAGS, PROFILES, profileName, stateDir, UPSTREAM, upstreamArgv } from '../lib/config.mjs';
-export { hideDuringScreenshots, installCursor, overlayLabel, pageOverlay, patchScreenshots } from '../lib/cursor.mjs';
+export { inspectElement, installActions, patchActions, reasonText, staleText } from '../lib/actions.mjs';
+export { normalizeArgs } from '../lib/args.mjs';
+export { fitSize, imageMax, shrinkImage } from '../lib/image.mjs';
+export { compactTool } from '../lib/schema.mjs';
+export { followMouse, hideDuringScreenshots, installCursor, overlayLabel, pageOverlay, patchScreenshots } from '../lib/cursor.mjs';
 export {
   capSnapshotText,
   createResponseFilter,
   createTabTrimmer,
   dietSnapshotText,
+  errorKind,
   FULL_LIST_TOOLS,
   prunePreviews,
+  relativeUrls,
   rotateUsage,
   savePreview,
+  shrinkScreenshots,
   snapshotMax,
   trimPagesText,
+  tidyErrorText,
   trimToolResult,
 } from '../lib/filter.mjs';
 
@@ -127,11 +139,12 @@ function installResponseFilter(filter, router) {
   const split = createCallSplitter();
   process.stdin.emit = (event, ...args) => {
     if (event !== 'data') return emit(event, ...args);
+    const { calls, rest, all } = split(args[0]);
     if (!router) {
-      filter.observeInput(args[0]);
-      return emit(event, ...args);
+      if (!all) return true;
+      filter.observeInput(all);
+      return emit('data', Buffer.from(all));
     }
-    const { calls, rest } = split(args[0]);
     for (const { line, message } of calls) {
       filter.observeInput(`${line}\n`);
       router
@@ -194,6 +207,7 @@ if (invokedDirectly) {
   const argv = upstreamArgv(process.argv.slice(2));
   const filter = createResponseFilter(process.env);
   await raiseNavigationTimeout(file);
+  await installActions(file);
   // In shared mode the daemon draws the cursor; this one only runs a call the daemon could not.
   await installCursor(file, () => filter.state.client, { overlay: !isOff(process.env.OCEAN_BROWSER_CURSOR) });
   const router = isOff(process.env.OCEAN_BROWSER_SHARED) ? undefined : await sharedRouter(file, version, argv);
